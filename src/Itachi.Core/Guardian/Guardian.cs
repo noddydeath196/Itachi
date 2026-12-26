@@ -20,7 +20,7 @@ public static class Capabilities
     {
         new("memory.read", Risk.Read, "look something up"), new("task.read", Risk.Read, "read your tasks"), new("screen.read", Risk.Read, "read the current window"),
         new("web.read", Risk.Read, "read public pages"), new("mail.read", Risk.Read, "read authorized mail"), new("calendar.read", Risk.Read, "read your calendar"),
-        new("drive.read", Risk.Read, "find Drive files"), new("youtube.read", Risk.Read, "read channel statistics"), new("files.read", Risk.Read, "find files"),
+        new("drive.read", Risk.Read, "find Drive files"), new("youtube.read", Risk.Read, "read channel statistics"), new("files.read", Risk.Read, "find files"), new("camera.read", Risk.Read, "see through the camera"),
         new("memory.write", Risk.Reversible, "remember something"), new("task.write", Risk.Reversible, "organize your tasks"), new("deal.write", Risk.Reversible, "update sponsorship records"),
         new("overlay.show", Risk.Reversible, "show something on screen"), new("speak", Risk.Reversible, "speak"),
         new("app.launch", Risk.Reversible, "open an app", Scoped: "app"), new("url.open", Risk.Reversible, "open a page", Scoped: "host"), new("window.manage", Risk.Reversible, "move or minimize a window", Scoped: "app"),
@@ -30,7 +30,7 @@ public static class Capabilities
         new("mail.send", Risk.Irreversible, "send an email"), new("video.publish", Risk.Irreversible, "publish a video"), new("deal.accept", Risk.Irreversible, "accept a sponsorship"),
         new("money.spend", Risk.Irreversible, "spend money"), new("files.delete", Risk.Irreversible, "delete files"), new("data.share", Risk.Irreversible, "share private information"),
         new("command.run", Risk.Irreversible, "run a command"), new("software.install", Risk.Irreversible, "install software"),
-        new("settings.write", Risk.Irreversible, "change settings", OwnerOnly: true), new("grant.write", Risk.Irreversible, "grant a permission", OwnerOnly: true),
+        new("settings.write", Risk.Irreversible, "change settings", OwnerOnly: true), new("grant.write", Risk.Irreversible, "grant a permission", OwnerOnly: true), new("voice.owner", Risk.Irreversible, "learn or forget your voiceprint", OwnerOnly: true),
     }.ToDictionary(c => c.Id);
 }
 

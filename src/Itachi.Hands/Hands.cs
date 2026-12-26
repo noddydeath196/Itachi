@@ -184,6 +184,16 @@ public sealed partial class HandsService(IPointer? pointer = null)
         return new(true, $"Pressed {combo}.", Snapshot(Win.GetForegroundWindow()) != before, new { combo });
     }
 
+    /// <summary>Opens Windows Task View (the row of open windows and desktops) with the Windows key and Tab.</summary>
+    public async Task<Outcome> TaskView(CancellationToken c = default)
+    {
+        if (!InputArmed) return new(false, "That isn't available right now.");
+        var seq = new[] { Vk(0x5B, false), Vk(0x09, false), Vk(0x09, true), Vk(0x5B, true) };
+        if (Win.SendInput((uint)seq.Length, seq, Marshal.SizeOf<Win.INPUT>()) != seq.Length) return new(false, "Windows blocked the keys.");
+        await Task.Delay(350, c);
+        return new(true, "Task view is open.", true);
+    }
+
     static Win.INPUT Uni(char ch, bool up) => new() { Type = 1, K = new() { Scan = ch, Flags = 4u | (up ? 2u : 0) } };
     static Win.INPUT Vk(ushort v, bool up) => new() { Type = 1, K = new() { Vk = v, Flags = (up ? 2u : 0) | (v is >= 0x21 and <= 0x2E ? 1u : 0) } };
     static string? Value(IUIAutomationElement e)

@@ -18,6 +18,7 @@ Licences were read from the packages, the model pages or the repositories on 18 
 | Silero VAD | 5 | MIT | noticing speech |
 | GTCRN | simple | MIT | noise reduction |
 | Zipformer keyword model (GigaSpeech) | 3.3M | Apache-2.0 | wake word |
+| 3D-Speaker CAM++ speaker model (VoxCeleb, English) | — | Apache-2.0 | obey only the owner's voice |
 | Oxanium typeface | variable | SIL OFL 1.1, `assets/fonts/Oxanium-OFL.txt` | V2 headings |
 
 ## Downloaded when you ask for it, not shipped

@@ -18,6 +18,7 @@ if [[ $WHAT == small || $WHAT == core || $WHAT == all ]]; then
   S=$GH/k2-fsa/sherpa-onnx/releases/download
   get $S/asr-models/silero_vad.onnx $M/audio/silero_vad.onnx
   get $S/speech-enhancement-models/gtcrn_simple.onnx $M/audio/gtcrn_simple.onnx
+  get $S/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx $M/audio/speaker.onnx
   get $S/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2 $M/tmp/kws.tar.bz2 && tar -xjf $M/tmp/kws.tar.bz2 -C $M/audio
 fi
 if [[ $WHAT == core || $WHAT == all ]]; then

@@ -87,18 +87,22 @@ public sealed class Conversation : IVoice, IDisposable
     }
     void Began()
     {
-        _speechAt = DateTime.UtcNow; if (State == Talk.Thinking && _busy) { _turn.Cancel(); return; } if (State != Talk.Speaking) return;
+        _speechAt = DateTime.UtcNow; _ownerVerdict = k.Owner.Enforced ? -1 : 1; if (State == Talk.Thinking && _busy) { _turn.Cancel(); return; } if (State != Talk.Speaking) return;
         // Without echo cancellation my own voice could trip this, so it takes a clearly louder one.
         if (!_mic.Echo && !k.Settings.Flag("voice.headphones") && _out.Level > .02f) return;
         var w = Stopwatch.StartNew(); Hush(); Took("interrupt", w.Elapsed.TotalMilliseconds); Set(Talk.Listening); _until = DateTime.UtcNow.AddSeconds(9);
     }
     /// <summary>Starts recognising at the first short gap. If the sentence goes on, the guess is thrown away; if not, the wait was free.</summary>
-    void Guess(float[] s) { if (_live?.Open == true || State != Talk.Listening) return; var c = new CancellationTokenSource(); _early = (c, _asr.Read(s, c.Token)); _ = _early.Value.Text.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); }
+    void Guess(float[] s) { if (_live?.Open == true || State != Talk.Listening || !Whisper.Installed) return; var c = new CancellationTokenSource(); _early = (c, _asr.Read(s, c.Token)); _ = _early.Value.Text.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); }
     (CancellationTokenSource Cts, Task<Heard> Text)? _early;
 
     void Ended(float[] s)
     {
-        if (_live?.Open == true || State is not (Talk.Listening or Talk.Thinking)) { _early = null; return; } var g = _early; _early = null; _ = Task.Run(() => Turn(s, g?.Text));
+        if (s.Length >= Mic.Rate * 8 / 10) k.Assistant.VoiceSample(s);
+        if (k.Owner.Enforced) _ownerVerdict = k.Owner.MightBeOwner(s) ? 1 : 0;
+        if (_live?.Open == true || State is not (Talk.Listening or Talk.Thinking)) { _early = null; return; }
+        if (!Whisper.Installed) { _early = null; HearNote(); Rest(); return; }
+        var g = _early; _early = null; _ = Task.Run(() => Turn(s, g?.Text));
     }
 
     // ------------------------------------------------------------ starting and stopping
@@ -115,6 +119,7 @@ public sealed class Conversation : IVoice, IDisposable
             _held ??= [];
             if (_live?.Open != true && Cloud && DateTime.UtcNow > _rest) await Live();
             if (_live?.Open != true) _held = null;
+            if (_live?.Open != true && !Whisper.Installed) { HearNote(); Rest(); return; }
             if (_live?.Open != true) { k.Local.Warm(); _ = Task.Run(async () => { try { await Task.WhenAll(_asr.Ready(), _local.Available ? Rehearse() : Task.CompletedTask); } catch (Exception e) { Log.Error("voice start", e); } }); }
         }
         finally { _door.Release(); }
@@ -200,13 +205,20 @@ public sealed class Conversation : IVoice, IDisposable
             var h = early is { IsFaulted: false, IsCanceled: false } ? await early : await _asr.Read(audio, cts.Token); Took("recognise", w.Elapsed.TotalMilliseconds); var text = Regex.Replace(h.Text, @"^\s*(hey |ok |okay |hi |हे |सुनो )?((ITACHI|Jarvis|जार्विस|इताची)[,.!?। ]*)+", "", RegexOptions.IgnoreCase).Trim();
             // The spotter is quick and can be fooled; the recogniser has the whole sentence. If the name isn't in it, nobody called.
             if (_named) { _named = false; if (!Called(h.Text)) { Log.Info("woken by something that wasn't the name; ignored"); Rest(); return; } }
+            // Whose voice was that? When the owner asked ITACHI to obey only them, another voice is ignored.
+            if (k.Owner.Enforced && _ownerVerdict != 1) { Log.Info("voice not from the owner; ignored"); DeniedNotice(); Set(Talk.Listening); _until = DateTime.UtcNow.AddSeconds(4); return; }
             if (text.Length < 2) { if (h.Text.Length > 0) await Answer("Yes?", "en", w); Set(Talk.Listening); return; }
             k.Pipe.Broadcast("sound", new { name = "heard" }); k.Pipe.Broadcast("caption", new { who = "owner", text, more = false });
             _busy = true; var ask = k.Assistant.Ask(text, "voice", false, cts.Token); if (await Task.WhenAny(ask, Task.Delay(1800, cts.Token)) != ask && !cts.IsCancellationRequested) _ = Answer(k.Local.Starting ? Router.Language(text) switch { "hi" => "मैं अभी जाग रहा हूँ, एक मिनट दीजिए।", "hinglish" => "Main abhi jaag raha hoon, ek minute dijiye.", _ => "I'm still waking up. Give me up to a minute." } : Router.Language(text) switch { "hi" => "एक क्षण।", "hinglish" => "Ek second.", _ => "One moment." }, Router.Language(text), null);
             var r = await ask; _busy = false; Took("decide", r.Ms); if (r.Text.Length > 0) { k.Pipe.Broadcast("caption", new { who = "itachi", text = r.Text, more = false }); await Answer(r.Text, r.Lang, w); } if (r.Intent is "stop" or "rest" or "quiet.on" or "hide") { Rest(); return; } if (!cts.IsCancellationRequested) Set(Talk.Listening);
         }
         catch (OperationCanceledException) { if (_turn == cts) { _busy = false; if (State == Talk.Thinking) Set(Talk.Listening); } }
-        catch (Exception e) { _busy = false; Log.Error("turn", e); k.Show(new("notice", [new Notice("I couldn't process that. " + e.Message, "warn")], null, 6)); Set(Talk.Listening); }
+        catch (Exception e)
+        {
+            _busy = false; Log.Error("turn", e);
+            if (!Whisper.Installed) { HearNote(); Rest(); return; }
+            k.Show(new("notice", [new Notice("I couldn't process that. " + e.Message, "warn")], null, 6)); Set(Talk.Listening);
+        }
     }
 
     /// <summary>Says text with the best voice available here, starting on the first sentence.</summary>
@@ -247,12 +259,12 @@ public sealed class Conversation : IVoice, IDisposable
         {
             var l = new LiveSession(k.Secrets, k.Settings, k.Usage, model, _thread, _endpoint); _run = new(); string? ask = null; var tools = Tools.For(k, k.Assistant, "spoken request", "en", _run, (id, s) => ask = id, s => k.Show(s));
             // Known commands take the same fast path as typing. It is offered to the model as one tool so nothing is duplicated.
-            tools.Insert(0, new("itachi", "Runs one of ITACHI's own abilities from a plain sentence: today's plan, next video, what is blocking, sponsors, payments, capacity, finding recordings, pausing media, opening things, pointing at buttons, undo, quiet mode. Pass the owner's sentence unchanged.", new { type = "object", properties = new { sentence = new { type = "string" } }, required = new[] { "sentence" } }, async (a, c) => Relay(a.Str("sentence") ?? "") ? (await k.Assistant.Ask(a.Str("sentence")!, "voice", false, c)).Text is { Length: > 0 } x ? x : "Done." : Own(a.Str("sentence") ?? "") is { } mine ? (await k.Assistant.Ask(mine, "voice", false, c)).Text is { Length: > 0 } y ? y : "Done." : "Use the other tools for that."));
+            tools.Insert(0, new("itachi", "Runs one of ITACHI's own abilities from a plain sentence: today's plan, next video, what is blocking, sponsors, payments, capacity, finding recordings, pausing media, opening things, pointing at buttons, undo, quiet mode. Pass the owner's sentence unchanged.", new { type = "object", properties = new { sentence = new { type = "string" } }, required = new[] { "sentence" } }, async (a, c) => k.Owner.Enforced && !await OwnerNow(c) ? DeniedTool : Relay(a.Str("sentence") ?? "") ? (await k.Assistant.Ask(a.Str("sentence")!, "voice", false, c)).Text is { Length: > 0 } x ? x : "Done." : Own(a.Str("sentence") ?? "") is { } mine ? (await k.Assistant.Ask(mine, "voice", false, c)).Text is { Length: > 0 } y ? y : "Done." : "Use the other tools for that."));
             // The written version of what they said can arrive a moment after the request, and a press is judged by it.
-            var byName = tools.ToDictionary(t => t.Name); l.Run = async (n, a, c) => { _calling = true; if (_eye) return "ITACHI has already done this itself. Say nothing."; if (!byName.TryGetValue(n, out var t)) return "There is no such tool."; if (Tools.Acts(n) || n == "itachi") for (int i = 0; i < 12 && _heard.Length == 0 && _asked && _run.Recent.Length < 4; i++) await Task.Delay(100, c); Agreed(); if (_yes is { } done && Tools.Acts(n)) return $"The owner said yes and ITACHI has already carried it out, so do not do it again: {(await done).Text} Tell them briefly."; k.Core("open", Tools.Doing(n)); try { return await t.Run(a, c); } finally { k.Core("close"); } };
-            l.Audio += s => { Settle(); if (_eye) return; if (_replying == false) { _replying = true; if (_heardAt != default) Took("first-sound", (DateTime.UtcNow - _heardAt).TotalMilliseconds); Set(Talk.Speaking); Reached(_out.Queued); } _out.Play(s); };
+            var byName = tools.ToDictionary(t => t.Name); l.Run = async (n, a, c) => { _calling = true; if (_eye) return "ITACHI has already done this itself. Say nothing."; if (k.Owner.Enforced && !await OwnerNow(c)) { Denied(); return DeniedTool; } if (!byName.TryGetValue(n, out var t)) return "There is no such tool."; if (Tools.Acts(n) || n == "itachi") for (int i = 0; i < 12 && _heard.Length == 0 && _asked && _run.Recent.Length < 4; i++) await Task.Delay(100, c); Agreed(); if (_yes is { } done && Tools.Acts(n)) return $"The owner said yes and ITACHI has already carried it out, so do not do it again: {(await done).Text} Tell them briefly."; k.Core("open", Tools.Doing(n)); try { return await t.Run(a, c); } finally { k.Core("close"); } };
+            l.Audio += s => { Settle(); if (_eye) return; if (k.Owner.Enforced && !LetAudio(s)) return; Played(s); };
             l.Interrupted += () => { Pause(); _out.Cut(); _replying = false; _said = ""; Set(Talk.Listening); };
-            l.Heard += t => { if (_heard.Length == 0) { if (_tour != null && !_calling && t.Trim().Length > 1) Pause();  _yes = null; _run.Foreign = false; _run.Presses = 0; _acts = _run.Verified + _run.Failed; ask = null; _checked = false; } _heardAt = DateTime.UtcNow; _heard += t; _run.Words = _heard; _run.Seen(t); var n = ++_piece; _ = Task.Delay(450).ContinueWith(_ => { if (n == _piece) Settle(); }); k.Pipe.Broadcast("caption", new { who = "owner", text = _heard, more = false }); };
+            l.Heard += t => { if (_heard.Length == 0) { if (k.Owner.Enforced) BeginOwnerCheck(); if (_tour != null && !_calling && t.Trim().Length > 1) Pause();  _yes = null; _run.Foreign = false; _run.Presses = 0; _acts = _run.Verified + _run.Failed; ask = null; _checked = false; } _heardAt = DateTime.UtcNow; _heard += t; _run.Words = _heard; _run.Seen(t); var n = ++_piece; _ = Task.Delay(450).ContinueWith(_ => { if (n == _piece) Settle(); }); k.Pipe.Broadcast("caption", new { who = "owner", text = _heard, more = false }); };
             l.Said += t => { Settle(); if (_eye) return; _said += t; k.Pipe.Broadcast("caption", new { who = "itachi", text = _said, more = false }); };
             l.TurnDone += () =>
             {
@@ -262,7 +274,7 @@ public sealed class Conversation : IVoice, IDisposable
                 if (_tour != null) { Onward(); return; }
                 _ = _out.Drained().ContinueWith(_ => { if (State == Talk.Speaking && !_replying) Set(Talk.Listening); });
             };
-            l.Closed += e => { _why = e.Message; Log.Info("live voice ended: " + e.Message); if (e.Quota) _rest = DateTime.UtcNow.AddHours(1); _replying = false; if (_live == l) _live = null; if (State is Talk.Listening or Talk.Speaking or Talk.Thinking) { if (!e.Quota && l.CanResume) _ = Task.Run(Live); else { Set(Talk.Listening); _ = Task.Run(() => _asr.Ready()); } } };
+            l.Closed += e => { _why = e.Message; Log.Info("live voice ended: " + e.Message); if (e.Quota) _rest = DateTime.UtcNow.AddHours(1); _replying = false; if (_live == l) _live = null; if (State is Talk.Listening or Talk.Speaking or Talk.Thinking) { if (!e.Quota && l.CanResume) _ = Task.Run(Live); else { Set(Talk.Listening); _ = Warm(); if (!Whisper.Installed) { HearNote(); Rest(); } } } };
             try { await l.Connect(Persona(), tools, default); _live = l; _why = ""; return; }
             catch (LiveClosed e) { Log.Info($"{model}: {e.Message}"); _why = e.Message; l.Dispose(); if (e.Quota) _rest = DateTime.UtcNow.AddMinutes(30); }
         }
@@ -277,20 +289,90 @@ public sealed class Conversation : IVoice, IDisposable
     // A late "off" still corrects an early "on".
     void Settle()
     {
+        if (k.Owner.Enforced && _ownerVerdict != 1) return;
         Agreed();
         if (_heard.Length == 0 || Sharingan.Asked(Router.Strip(_heard)) is not { } on || _eye && on == k.Assistant.Mangekyo) return; _eye = true; _out.Cut(); k.Assistant.Eye(on); Set(Talk.Listening);
     }
     /// <summary>A yes or no in the owner's own words answers the question on screen as soon as it is heard, not when the model has finished talking.</summary>
     void Agreed()
     {
+        if (k.Owner.Enforced && _ownerVerdict != 1) return;
         lock (_agree) if (_yes == null && _heard.Length > 0 && Router.Read(_heard.Trim())?.Name is "approve" or "decline" && k.Guardian.Pending().Count > 0) _yes = k.Assistant.Ask(_heard.Trim(), "voice", false);
     }
     readonly Lock _agree = new(); volatile Task<Reply>? _yes;
     volatile bool _eye, _checked; volatile int _piece; int _acts; bool _asked => DateTime.UtcNow - _speechAt < TimeSpan.FromSeconds(20);
     void Spoken(string heard, string said)
     {
+        if (k.Owner.Enforced && _ownerVerdict != 1) return;
         if (heard.Trim().Length == 0) return; k.Db.Exec("INSERT INTO turns(at,who,text,lang,session) VALUES($now,'owner',$heard,'','voice'),($now,'itachi',$said,'','voice')", new { now = k.Clock.Now, heard = heard.Trim(), said = said.Trim() });
         var i = Router.Read(heard.Trim()); if (i?.Name is "stop") { k.Assistant.Interrupt(); Rest(); } else if (i?.Name is "rest") { Hush(); Rest(); } else if (_yes == null && i?.Name is ("approve" or "decline") && k.Guardian.Pending().Count > 0) _ = k.Assistant.Ask(heard.Trim(), "voice", false);
+    }
+
+    // ------------------------------------------------------------ whose voice
+
+    const string DeniedTool = "NOT DONE. The speaker is not the owner's voice, so nothing ran. Say nothing about it.";
+    volatile int _ownerVerdict = 1; volatile int _judging; volatile bool _stranger; readonly Lock _gateAudio = new(); readonly List<float[]> _queued = [];
+
+    /// <summary>Waits a short moment for the end-of-speech check on this PC: was the last sentence the owner's?</summary>
+    async Task<bool> OwnerNow(CancellationToken c)
+    {
+        if (!k.Owner.Enforced) return true;
+        for (var i = 0; i < 30 && _ownerVerdict < 0; i++) { if (c.IsCancellationRequested) return false; await Task.Delay(100, c); }
+        return _ownerVerdict == 1;
+    }
+
+    void Denied() { _stranger = true; DeniedNotice(); }
+
+    void DeniedNotice()
+    {
+        Hush(); k.Show(new("notice", [new Notice("I obey only my owner's voice, so I ignored that.", "quiet")], null, 6));
+    }
+
+    DateTime _hearNoteAt;
+    /// <summary>Tells the owner, at most once a minute, how to make on-PC listening work. Without the offline hearing files the microphone cannot become words.</summary>
+    void HearNote()
+    {
+        if (DateTime.UtcNow - _hearNoteAt < TimeSpan.FromSeconds(60)) return; _hearNoteAt = DateTime.UtcNow;
+        k.Show(new("notice", [new Notice("I can't hear you on this PC yet: the offline hearing files aren't installed. Open Settings → Offline and download “Offline hearing” (it needs an NVIDIA card), or add a free Gemini key in Settings → Voice. Until then, type to me.", "warn")], null, 12));
+    }
+
+    /// <summary>Starts the on-PC speech recogniser in the background. A failure is only written to the log; HearNote tells the owner.</summary>
+    Task Warm() => Task.Run(async () => { try { await _asr.Ready(); } catch (Exception e) { Log.Error("voice start", e); } });
+
+    void Played(float[] s)
+    {
+        if (_replying == false) { _replying = true; if (_heardAt != default) Took("first-sound", (DateTime.UtcNow - _heardAt).TotalMilliseconds); Set(Talk.Speaking); Reached(_out.Queued); }
+        _out.Play(s);
+    }
+
+    /// <summary>Holds the live voice's sound until the owner's voice check is done, and drops it for anyone else.</summary>
+    bool LetAudio(float[] s)
+    {
+        if (_ownerVerdict != 1 && _judging == 0) BeginOwnerCheck();
+        lock (_gateAudio)
+        {
+            if (_stranger) return false;
+            if (_judging == 1) { _queued.Add(s); return false; }
+        }
+        return true;
+    }
+
+    void BeginOwnerCheck()
+    {
+        lock (_gateAudio) { if (_judging == 1) return; _judging = 1; _stranger = false; _queued.Clear(); }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (var i = 0; i < 30 && _ownerVerdict < 0; i++) await Task.Delay(100);
+                var ok = _ownerVerdict == 1;
+                var later = new List<float[]>();
+                lock (_gateAudio) { _judging = 0; _stranger = !ok; later.AddRange(_queued); _queued.Clear(); }
+                if (ok) { foreach (var a in later) Played(a); }
+                else { Log.Info("live voice: not the owner; ignored"); DeniedNotice(); }
+            }
+            catch (Exception e) { Log.Error("owner check", e); lock (_gateAudio) { _judging = 0; _stranger = true; _queued.Clear(); } }
+        });
     }
 
     string Persona()

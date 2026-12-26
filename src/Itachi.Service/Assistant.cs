@@ -231,6 +231,13 @@ public sealed partial class Assistant(Kernel k)
                 var w = k.Workflows.All(); return w.Count == 0 ? Say("None yet. Say “when I say film time, open OBS, then do not disturb”.", "Abhi koi nahi hai.", "अभी कोई नहीं है।") : new(Phrase.List(w.Select(x => x.Name)) + ".", new("notice", [new Agenda([.. w.Take(6).Select(x => new AgendaItem(x.Name, x.Runs == 0 ? null : x.Runs == 1 ? "run once" : $"run {x.Runs} times", Phrase.List(x.Steps), "normal"))], "When you say")], null, 16), g);
             }
             case "profile": { var p = i["p"]!.ToLowerInvariant() switch { "eco" or "power saving" => "eco", "balanced" => "balanced", _ => "performance" }; k.Settings.Set("profile", p, Origin.Owner); return Say(p switch { "eco" => "Eco. I'll give the graphics card back within minutes of using it.", "performance" => "Performance. I'll keep the local model loaded so answers start faster.", _ => "Balanced." }, "Theek hai.", "ठीक है।"); }
+            case "voice.enroll": return await EnrollVoice(text, g, c);
+            case "voice.forget": return await Act("voice.owner", new { action = "forget" }, "Forget your voiceprint", text, _ => { var o = k.Owner.Forget(); if (o.Ok) k.Settings.Set("voice.owner", "false", Origin.Owner); return Task.FromResult(o); }, g, c: c);
+            case "voice.only":
+                if (!k.Owner.ModelHere) return Say("The voice model isn't installed yet, so I can't check whose voice it is. Run scripts/get-models.sh small, or reinstall ITACHI.", "Voice model install nahi hai, isliye pata nahi kar sakta ki kaun bol raha hai.", "वॉइस मॉडल इंस्टॉल नहीं है, इसलिए पता नहीं कर सकता कि कौन बोल रहा है।");
+                if (!k.Owner.Trained) return Say("I don't know your voice yet. Press Ctrl+Alt+V and say: “Itachi, remember my voice”.", "Abhi aapki awaaz nahi pata. Ctrl+Alt+V dabaiye aur kahiye: “Itachi, remember my voice”.", "अभी आपकी आवाज़ नहीं पता। Ctrl+Alt+V दबाइए और कहिए: “Itachi, remember my voice”।");
+                k.Settings.Set("voice.owner", "true", Origin.Owner); return Say("From now on I obey only your voice when you speak.", "Ab se sirf aapki awaaz sununga.", "अब से केवल आपकी आवाज़ सुनूँगा।");
+            case "voice.anyone": k.Settings.Set("voice.owner", "false", Origin.Owner); return Say("Okay. I answer to any voice again, not only yours.", "Theek hai. Ab kisi bhi awaaz ka jawab dunga.", "ठीक है। अब किसी भी आवाज़ का जवाब दूँगा।");
             case "workspace": return await Workspace(g, text, c, i["which"] is { } wh && Regex.IsMatch(wh, "previous|last|project|प्रोजेक्ट", RegexOptions.IgnoreCase));
             case "settings.open":
             {

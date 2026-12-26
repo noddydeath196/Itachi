@@ -55,6 +55,8 @@ public sealed partial class Assistant
             case "sharingan": return Eye(i, g);
             case "rest": k.Voice?.Hush(); return new(L(g, "Okay.", "Theek hai.", "ठीक है।"), null, g, "rest");
             case "look": return await Look(g, c);
+            case "hands.on": return await HandControl(true, text, g, c);
+            case "hands.off": return await HandControl(false, text, g, c);
             case "pick":
             {
                 // "Play the skydiving video" means the one on the page in front, if it is there. Otherwise it is a search.

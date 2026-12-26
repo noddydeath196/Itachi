@@ -17,7 +17,7 @@ public static class Tools
     public static string Doing(string tool) => tool switch
     {
         "web_read" => "Reading a page", "news_search" => "Checking the news", "look_up" => "Looking it up", "github_search" => "Searching GitHub", "app_open" => "Opening an app", "page_open" => "Opening a page", "press" => "Pressing it", "type_text" => "Typing", "screen_look" => "Looking at the screen", "scroll" => "Scrolling", "plan_read" => "Checking your plan", "task_add" or "task_set" => "Updating your tasks",
-        "memory_search" => "Remembering", "memory_save" => "Saving that", "mail_search" or "mail_read" => "Reading your mail", "mail_draft" => "Writing a draft", "calendar_read" => "Checking your calendar", "chat_search" or "chat_read" => "Looking through earlier conversations", "show" => "Putting it on screen", "videos_latest" => "Checking the channel", "media" => "Using the player", "volume" => "Changing the volume", "window" => "Arranging windows", "file_find" => "Looking for the file", "file_open" => "Opening a file", "remind" => "Setting a reminder", "weather" => "Checking the weather", "video_plan" => "Planning the video", _ => "Working on it",
+        "memory_search" => "Remembering", "memory_save" => "Saving that", "mail_search" or "mail_read" => "Reading your mail", "mail_draft" => "Writing a draft", "calendar_read" => "Checking your calendar", "chat_search" or "chat_read" => "Looking through earlier conversations", "show" => "Putting it on screen", "videos_latest" => "Checking the channel", "media" => "Using the player", "volume" => "Changing the volume", "window" => "Arranging windows", "file_find" => "Looking for the file", "file_open" => "Opening a file", "file_write" => "Writing a file", "command_run" => "Running a command", "hand_see" => "Looking through the camera", "remind" => "Setting a reminder", "weather" => "Checking the weather", "video_plan" => "Planning the video", _ => "Working on it",
     };
 
     /// <summary>Tools that do something to a window, so they are judged by what the owner said.</summary>
@@ -155,6 +155,27 @@ public static class Tools
             {
                 var cols = e.GetProperty("columns").EnumerateArray().Select(x => x.ToString()).ToArray(); var rows = e.GetProperty("rows").EnumerateArray().Select(r => r.EnumerateArray().Select(x => x.ToString()).ToArray()).ToArray(); Part body = cols.Length == 2 ? new Facts([.. rows.Select(r => new FactItem(r[0], r[1]))]) : new Comparison(cols, rows);
                 show(new Scene("research", [new Headline(Need(e, "title")), body], e.Str("source"), 30).Checked(Paths.In("media"))); return Task.FromResult("It will appear with your answer.");
+            }),
+            new("hand_see", "Look through the webcam and say if a hand is in view, where it is and which way it just moved. It only works after the owner turned hand control on by saying “start hand control”.", Obj(new { }), (_, _) => Task.FromResult(k.Assistant.HandLook())),
+            new("file_write", "Save text or code to a file in the owner's folders: make a new file or replace one. Use it when the owner asks you to write code, a script, a page, notes or any text file. Give the full path and the whole text of the file. It asks the owner for approval first.", Obj(new { path = S("full path of the file inside the owner's folders, e.g. C:\\Users\\name\\Documents\\project\\main.py"), content = S("the complete text of the file") }, "path", "content"), (e, c) =>
+            {
+                var raw = Need(e, "path"); var content = Need(e, "content"); var roots = Files.Roots(k).ToList();
+                if (!Path.IsPathFullyQualified(raw)) raw = Path.Combine(Files.Folder(k, "document") ?? roots.FirstOrDefault() ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), raw);
+                if (!Code.Allowed(raw, roots, out var full)) return Task.FromResult("I only save files inside the owner's folders: " + string.Join(", ", roots));
+                if (Directory.Exists(full)) return Task.FromResult("That path is a folder, not a file.");
+                if (!Code.TextFile(full)) return Task.FromResult($"I only save text and code files, for example .py, .js, .cs, .md, .txt or .json. “{Path.GetExtension(full)}” is not one of them.");
+                string? was = null;
+                return Act("files.write", new { path = full, bytes = content.Length }, $"Save {Path.GetFileName(full)}", _ => Task.FromResult(Code.Write(full, content, out was)), c, () => Task.FromResult(Code.Restore(full, was)));
+            }),
+            new("command_run", "Run one command in the terminal and return what it printed. Use it to run the owner's code and scripts or developer tools, for example \"python main.py\", \"node index.js\", \"dotnet run\" or \"npm test\". Give folder to run it in, normally the folder of the file you just saved or found. It asks the owner for approval every time.", Obj(new { command = S("the complete command line"), folder = S("full path of the folder to run it in; leave out for the owner's Documents folder") }, "command"), async (e, c) =>
+            {
+                var cmd = Need(e, "command"); var roots = Files.Roots(k).ToList();
+                var dir = e.Str("folder") is { Length: > 0 } f ? Path.GetFullPath(f) : Path.GetFullPath(Files.Folder(k, "document") ?? roots.FirstOrDefault() ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+                if (!Directory.Exists(dir)) return $"The folder {dir} doesn't exist. Use a folder inside: " + string.Join(", ", roots);
+                if (!roots.Any(r => dir.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(r)), StringComparison.OrdinalIgnoreCase) || dir.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(r)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) return "I only run commands inside the owner's folders: " + string.Join(", ", roots);
+                var show = cmd.Length > 70 ? cmd[..68] + "…" : cmd;
+                var r = await Act("command.run", new { command = cmd, folder = dir }, $"Run “{show}”", t => Code.Run(cmd, dir, TimeSpan.FromSeconds(180), t), c);
+                return r.StartsWith("Waiting", StringComparison.Ordinal) ? r : Wrap("the command's output", r);
             }),
         };
         // Connected accounts add their own tools; without a connection they simply don't exist.
