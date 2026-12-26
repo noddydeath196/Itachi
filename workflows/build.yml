@@ -7,8 +7,8 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with: { dotnet-version: 10.0.x }
       # The tests need a sound device and the voice models, so they run on a real PC; here everything is only built.
       - name: Build
@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: ./scripts/package.ps1 -Portable
       - name: Upload portable zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ITACHI-Portable
           path: dist/portable/ITACHI-Portable.zip
@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         run: ./scripts/package.ps1
       - name: Upload installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ITACHI-Setup
           path: dist/release/ITACHI-Setup-*.exe
